@@ -1,0 +1,89 @@
+name: "constraint-lint"
+description: "Detect potentially dropped constraints when compressing or editing prompts and specs."
+author: "Koconoha"
+
+branding:
+  icon: "check-square"
+  color: "blue"
+
+inputs:
+  original:
+    description: "Path to the original prompt or specification file."
+    required: true
+  compressed:
+    description: "Path to the compressed or edited prompt/specification file."
+    required: true
+  format:
+    description: "Output format: text, markdown, json, or github."
+    required: false
+    default: "markdown"
+  categories:
+    description: "Comma-separated categories to check (negation,boundary,exception,obligation)."
+    required: false
+    default: ""
+  threshold:
+    description: "Minimum topic keyword overlap ratio (0.0 to 1.0)."
+    required: false
+    default: "0.45"
+  write_summary:
+    description: "Append Markdown report to GITHUB_STEP_SUMMARY."
+    required: false
+    default: "true"
+  fail_on_warn:
+    description: "Exit with code 1 when potential drops are detected (default: false, report-only)."
+    required: false
+    default: "false"
+
+outputs:
+  report_path:
+    description: "Path to the generated report file."
+    value: ${{ steps.lint.outputs.report_path }}
+  dropped_count:
+    description: "Number of potential constraint drops detected."
+    value: ${{ steps.lint.outputs.dropped_count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Run constraint-lint
+      id: lint
+      shell: bash
+      env:
+        PYTHONPATH: ${{ github.action_path }}/src
+        INPUT_ORIGINAL: ${{ inputs.original }}
+        INPUT_COMPRESSED: ${{ inputs.compressed }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_CATEGORIES: ${{ inputs.categories }}
+        INPUT_THRESHOLD: ${{ inputs.threshold }}
+        INPUT_WRITE_SUMMARY: ${{ inputs.write_summary }}
+        INPUT_FAIL_ON_WARN: ${{ inputs.fail_on_warn }}
+      run: |
+        set -euo pipefail
+        REPORT_FILE="${RUNNER_TEMP}/constraint-lint-report.txt"
+        JSON_FILE="${RUNNER_TEMP}/constraint-lint-report.json"
+
+        ARGS=("$INPUT_ORIGINAL" "$INPUT_COMPRESSED" "--threshold" "$INPUT_THRESHOLD")
+        if [ -n "$INPUT_CATEGORIES" ]; then
+          ARGS+=("--categories" "$INPUT_CATEGORIES")
+        fi
+
+        python -m constraint_lint "${ARGS[@]}" --format json --output "$JSON_FILE"
+        python -m constraint_lint "${ARGS[@]}" --format "$INPUT_FORMAT" --output "$REPORT_FILE"
+        cat "$REPORT_FILE"
+
+        DROPPED=$(python -c "import json, sys; print(json.load(open(sys.argv[1], encoding='utf-8'))['dropped_count'])" "$JSON_FILE")
+        echo "report_path=$REPORT_FILE" >> "$GITHUB_OUTPUT"
+        echo "dropped_count=$DROPPED" >> "$GITHUB_OUTPUT"
+
+        if [ "$INPUT_WRITE_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          python -m constraint_lint "${ARGS[@]}" --format markdown >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        if [ "$INPUT_FAIL_ON_WARN" = "true" ] && [ "$DROPPED" -gt 0 ]; then
+          exit 1
+        fi

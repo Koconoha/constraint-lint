@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "constraint-lint"
+version = "0.1.0"
+description = "Static linter for detecting dropped constraints when compressing or editing prompts and specifications."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Koconoha" }
+]
+keywords = ["prompt", "linter", "llm", "markdown", "diff", "cli", "github-action"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Quality Assurance",
+  "Topic :: Text Processing :: Linguistic",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/Koconoha/constraint-lint"
+Repository = "https://github.com/Koconoha/constraint-lint"
+Issues = "https://github.com/Koconoha/constraint-lint/issues"
+Changelog = "https://github.com/Koconoha/constraint-lint/blob/main/CHANGELOG.md"
+
+[project.scripts]
+constraint-lint = "constraint_lint.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

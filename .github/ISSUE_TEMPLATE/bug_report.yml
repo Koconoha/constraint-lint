@@ -1,0 +1,35 @@
+name: Bug Report
+description: Report an inaccurate detection, crash, or CLI/Action bug
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Description
+      description: Briefly describe what happened and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: original
+    attributes:
+      label: Minimal Original Prompt / Spec
+      description: Paste a short, sanitized excerpt that reproduces the issue.
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: compressed
+    attributes:
+      label: Minimal Compressed Prompt / Spec
+      description: Paste the compressed version being compared.
+      render: markdown
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Environment
+      description: Python version and `constraint-lint --version` output
+      placeholder: "Python 3.12, constraint-lint 0.1.0"
+    validations:
+      required: true

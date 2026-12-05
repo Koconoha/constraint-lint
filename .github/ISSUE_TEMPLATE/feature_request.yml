@@ -1,0 +1,25 @@
+name: Feature Request
+description: Propose a new language pattern, output format, or CLI option
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Use Case
+      description: Describe the prompt/spec linting scenario this feature addresses.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Behavior
+      description: Describe the expected CLI flags, pattern behavior, or output format.
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope Check
+      options:
+        - label: Compatible with offline, deterministic, zero-dependency execution (Python stdlib only)
+          required: false
