@@ -46,6 +46,13 @@ PYTHONPATH=src python -m constraint_lint examples/original_prompt.md examples/co
 python -m unittest discover -s tests -v
 ```
 
+## 今後の予定（Roadmap）
+
+本体の「完全オフライン・ゼロ依存」という前提を維持したまま、以下を予定しています：
+
+- ルールベースのさらなる精度改善（複文・複数文またぎ照合、英日表現の拡充）
+- 純粋な字面ルールでは拾いにくい言い換え向けに、任意の軽量オフライン意味判定オプション（蒸留済み小型 NLI モデル等）の検討（※デフォルトは引き続きゼロ依存）
+
 ## ライセンス
 
 [MIT License](LICENSE)

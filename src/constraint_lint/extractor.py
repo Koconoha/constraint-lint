@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from .models import BoundarySignature, Category, ConstraintItem
 
 # Markdown structural prefixes to strip when analyzing a line
+_MD_HEADING_RE = re.compile(r"^\s*#{1,6}\s+")
 _MD_PREFIX_RE = re.compile(
-    r"^\s*(?:>{1,3}\s*|#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)"
+    r"^\s*(?:>{1,3}\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)"
 )
 _FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
 
@@ -84,19 +85,36 @@ _UNIT_PATTERN = (
     r"(?:milliseconds?|msec|ms|seconds?|secs?|minutes?|mins?|hours?|hrs?|"
     r"days?|bytes?|kb|mb|gb|tokens?|characters?|chars?|words?|lines?|items?|"
     r"retries?|attempts?|reviewers?|requests?|req/s|rps|percent|%|％|"
-    r"ミリ秒|秒|分間?|時間|日間?|文字|件|回|語|行|トークン|[shd]\b)"
+    r"ミリ秒|秒|分間?|時間|日間?|文字|件|回|語|行|つ|個|人分?|組|ステップ|トークン|[shd]\b)"
+)
+
+_KANJI_NUM_MAP: dict[str, int] = {
+    "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
+    "六": 6, "七": 7, "八": 8, "九": 9, "十": 10,
+    "十一": 11, "十二": 12, "十三": 13, "十四": 14, "十五": 15,
+    "二十": 20, "三十": 30, "四十": 40, "五十": 50, "百": 100,
+}
+_KANJI_NUM_PATTERN = (
+    r"(?P<num>(?:二十|三十|四十|五十|十一|十二|十三|十四|十五|[一二三四五六七八九十百]))"
 )
 
 _NUM = r"(?P<num>\d+(?:,\d{3})*(?:\.\d+)?)"
 _NUM2 = r"(?P<num2>\d+(?:,\d{3})*(?:\.\d+)?)"
 _UNIT = rf"(?P<unit>{_UNIT_PATTERN})"
 
-# Ordered boundary patterns (more specific patterns first)
+# Ordered boundary patterns (more specific patterns first; bare unit-only numbers excluded)
 _BOUNDARY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "range",
         re.compile(
             rf"\bbetween\s+{_NUM}\s+and\s+{_NUM2}(?:\s*{_UNIT})?",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "range",
+        re.compile(
+            rf"\b{_NUM}\s*(?:[-–—]|to)\s*{_NUM2}\s*{_UNIT}",
             re.IGNORECASE,
         ),
     ),
@@ -149,31 +167,32 @@ _BOUNDARY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     (
-        "jp_pre",
+        "jp_post",
         re.compile(
-            rf"(?P<jp_dir>最大|最小|少なくとも|上限|下限)\s*{_NUM}(?:\s*{_UNIT})?"
+            rf"{_KANJI_NUM_PATTERN}\s*(?:{_UNIT})?\s*(?P<jp_dir>以上|以下|未満|以内|を超える|超|まで)"
         ),
     ),
     (
-        "unit",
+        "jp_pre",
         re.compile(
-            rf"\b{_NUM}\s*{_UNIT}",
-            re.IGNORECASE,
+            rf"(?P<jp_dir>最大|最小|少なくとも|上限|下限)\s*{_NUM}(?:\s*{_UNIT})?"
         ),
     ),
 )
 
 _NEGATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"\b(?:never|do not|don't|does not|doesn't|must not|mustn't|"
-        r"should not|shouldn't|cannot|can't|shall not|forbid(?:den|s)?|"
-        r"prohibit(?:ed|s)?|disallow(?:ed|s)?|avoid|no longer|without)\b",
+        r"\b(?:never|do not|don't|must not|mustn't|"
+        r"should not|shouldn't|shall not|forbid(?:den|s)?|"
+        r"prohibit(?:ed|s)?|disallow(?:ed|s)?|avoid|refrain from|no longer)\b",
         re.IGNORECASE,
     ),
     re.compile(
         r"(?:厳禁|禁止|不可|してはならない|してはいけない|してはいけません|"
-        r"しないこと|しないでください|決して|含めない|出力しない|公開しない|"
-        r"露出しない|共有しない|保存しない|実行しない|送信しない|削除しない|変更しない)"
+        r"しないこと|しないでください|しないでもらえると|しないで(?=[。、\sねよ]|$)|"
+        r"ないよう(?:に)?(?:して|お願)|やめて|やめること|控えて|控えること|避けて|避けること|"
+        r"決して|含めない|出力しない|公開しない|露出しない|共有しない|保存しない|"
+        r"実行しない|送信しない|削除しない|変更しない)"
     ),
 )
 
@@ -191,12 +210,27 @@ _EXCEPTION_PATTERNS: tuple[re.Pattern[str], ...] = (
 _OBLIGATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"\b(?:must(?!\s+not\b)|always|required|mandatory|ensure|"
-        r"shall(?!\s+not\b)|have to|has to|needs? to)\b",
+        r"shall(?!\s+not\b))\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"(?:必須|必ず|常に|厳守|義務|しなければならない|(?<!ない)こと(?=[。、\s]|$)|してください)"
+        r"(?:必須|必ず|常に|厳守|義務|しなければならない|(?<!ない)こと(?=[。、\s]|$)|[てで]ください)"
     ),
+)
+
+# English personal/narrative prose patterns that should not be flagged as constraints
+_EN_NARRATIVE_SUBJECT_RE = re.compile(
+    r"\b(?:i|we|he|she|they|my|our|his|her|their|dad|mom|mum)\b"
+    r"(?:\s+\w+){0,3}\s+(?:never|always|don't|do not|must)\b",
+    re.IGNORECASE,
+)
+_EN_NARRATIVE_TENSE_RE = re.compile(
+    r"\b(?:never|always)\s+(?:was|were|had|did|said|told|wanted|liked|used|went|came|saw|measured|ignored|\w+ed)\b",
+    re.IGNORECASE,
+)
+_EN_THIRD_PERSON_ALWAYS_RE = re.compile(
+    r"\balways\s+[a-z]{3,}s\b",
+    re.IGNORECASE,
 )
 
 _EN_STOPWORDS: frozenset[str] = frozenset(
@@ -310,6 +344,10 @@ def split_segments(text: str, *, include_code_blocks: bool = False) -> list[Sent
         if not stripped:
             continue
 
+        # Skip Markdown section headings outside code blocks (titles are rarely standalone constraints)
+        if not in_code_block and _MD_HEADING_RE.match(raw_line):
+            continue
+
         cleaned = _MD_PREFIX_RE.sub("", stripped).strip()
         if not cleaned:
             continue
@@ -325,6 +363,8 @@ def split_segments(text: str, *, include_code_blocks: bool = False) -> list[Sent
 
 
 def _parse_number(raw: str) -> float:
+    if raw in _KANJI_NUM_MAP:
+        return float(_KANJI_NUM_MAP[raw])
     return float(raw.replace(",", ""))
 
 
@@ -425,6 +465,20 @@ def _build_snippet(sentence: str, match: re.Match[str], max_len: int = 96) -> st
     return f"{prefix}{sentence[start:end].strip()}{suffix}"
 
 
+def _is_narrative_english(text: str, trigger: str) -> bool:
+    """Return True if an English match is clearly descriptive prose rather than an instruction."""
+    low = trigger.lower()
+    if low in ("never", "always", "don't", "do not", "must"):
+        if _EN_NARRATIVE_SUBJECT_RE.search(text):
+            return True
+    if low in ("never", "always"):
+        if _EN_NARRATIVE_TENSE_RE.search(text):
+            return True
+    if low == "always" and _EN_THIRD_PERSON_ALWAYS_RE.search(text):
+        return True
+    return False
+
+
 def _extract_by_patterns(
     segment: SentenceSegment,
     category: Category,
@@ -434,6 +488,8 @@ def _extract_by_patterns(
         match = pattern.search(segment.text)
         if match:
             trigger = match.group(0).strip()
+            if _is_narrative_english(segment.text, trigger):
+                continue
             return [
                 ConstraintItem(
                     category=category,
@@ -475,8 +531,8 @@ def extract_constraints(
             )
 
         if Category.OBLIGATION in active:
-            # Avoid double-flagging pure Japanese negation clauses ending with しないこと
-            if not (neg_items and re.search(r"しないこと", segment.text)):
+            # Avoid double-flagging Japanese negation clauses (しないこと / しないでください)
+            if not (neg_items and re.search(r"(?:しないこと|しないでください)", segment.text)):
                 items.extend(
                     _extract_by_patterns(
                         segment, Category.OBLIGATION, _OBLIGATION_PATTERNS
