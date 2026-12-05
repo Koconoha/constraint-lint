@@ -15,7 +15,7 @@ python -m unittest discover -s tests -v
 
 To keep `constraint-lint` fast, portable, and easy to adopt in CI:
 
-- Keep runtime dependencies at zero (Python 3.10+ standard library only).
+- Keep runtime dependencies at zero (Python 3.11+ standard library only).
 - Keep the tool deterministic and offline (no network calls or LLM API calls).
 - Keep the tool focused on static linting and human-readable reporting.
 
