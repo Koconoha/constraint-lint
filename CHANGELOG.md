@@ -4,9 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Equivalent unit conversion for numeric boundaries (time: `ms`/`s`/`min`/`h`/`day`; size: `byte`/`KB`/`MB`/`GB`), hyphen/`to` range syntax (`2-5 items`, `10 to 20 words`), and Japanese Kanji numeric boundaries (`三つまで`, `十五組まで`, etc.).
+- Expanded Japanese prohibition and polite-request patterns (`やめて`, `控えて`, `避けて`, `しないで`, `〜てください`).
+- Detection of weakened obligations when hedging language (`when helpful`, `optional`, `必要に応じて`, etc.) replaces mandatory phrasing.
+
 ### Changed
 - Minimum supported Python is now 3.11. Python 3.10 is end-of-life and did not receive the October 2026 security releases (CVE-2026-115557 and others).
 - CI now tests Python 3.11 through 3.15; the GitHub Action runs on Python 3.14.
+- Skip Markdown section headings (`# ...`) outside code blocks, bare unit-only numbers without bounds, and English personal/narrative prose (`My manager always schedules...`, `I can't...`, `it doesn't...`) to substantially reduce false alarms.
+- Recognize implicit negation paraphrases (`no <noun>`, `redact`, `keep ... private`, `非公開`, `なし`, etc.) and Japanese style-only shortening (`〜すること`/`〜てください` to plain form) to reduce false alarms without losing recall.
 
 ## [0.1.0] - 2026-12-05
 

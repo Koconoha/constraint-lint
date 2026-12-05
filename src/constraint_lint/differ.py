@@ -3,10 +3,50 @@
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 from .extractor import extract_constraints, extract_keywords, split_segments
 from .models import BoundarySignature, Category, ConstraintItem, DropFinding, LintReport
+
+# Canonical unit conversion factors to a shared base unit per dimension
+_UNIT_TO_BASE: dict[str, tuple[str, float]] = {
+    "ms": ("time_ms", 1.0),
+    "s": ("time_ms", 1_000.0),
+    "min": ("time_ms", 60_000.0),
+    "h": ("time_ms", 3_600_000.0),
+    "day": ("time_ms", 86_400_000.0),
+    "byte": ("size_byte", 1.0),
+    "kb": ("size_byte", 1_024.0),
+    "mb": ("size_byte", 1_048_576.0),
+    "gb": ("size_byte", 1_073_741_824.0),
+}
+
+# Restrictive / implicit-negation terms that often preserve a prohibition when compressed
+_IMPLICIT_NEGATION_RE = re.compile(
+    r"\b(?:no\s+[a-z]|without\b|skip(?:ping)?|redact(?:ed|ing)?|omit(?:ted|ting)?|"
+    r"exclud(?:e|ed|ing)|reject(?:ed|ing)?|den(?:y|ied|ying)|refus(?:e|ed|ing)|"
+    r"block(?:ed|ing)?|strip(?:ped|ping)?|suppress(?:ed|ing)?|"
+    r"keep\s+\S+(?:\s+\S+){0,3}\s+(?:private|secret|confidential|internal))\b|"
+    r"(?:非公開|除外|拒否|遮断|隠蔽|秘匿|マスク|なし|不要|抜き|不使用)",
+    re.IGNORECASE,
+)
+
+# Hedging / weakening expressions indicating an obligation was softened
+_WEAKENING_RE = re.compile(
+    r"\b(?:optional(?:ly)?|when helpful|if helpful|if needed|if possible|"
+    r"when possible|try to|consider|recommended|prefer(?:ably)?|may|might)\b|"
+    r"(?:必要に応じて|できれば|任意|可能であれば|なるべく|推奨)",
+    re.IGNORECASE,
+)
+
+
+def _to_base_quantity(value: float, unit: str) -> tuple[str, float]:
+    """Convert value+unit to a canonical (dimension, base_value) pair when possible."""
+    if unit in _UNIT_TO_BASE:
+        dim, factor = _UNIT_TO_BASE[unit]
+        return dim, value * factor
+    return unit, value
 
 
 def _is_cjk_token(token: str) -> bool:
@@ -35,18 +75,29 @@ def _keyword_overlap(source_kw: tuple[str, ...], target_kw: tuple[str, ...]) -> 
 
 def _boundaries_compatible(src: BoundarySignature, tgt: BoundarySignature) -> bool:
     """Check whether two normalized boundary signatures express the same limit."""
-    if not math.isclose(src.value, tgt.value, rel_tol=1e-9, abs_tol=1e-9):
-        return False
-
-    if src.upper_value is not None or tgt.upper_value is not None:
-        if src.upper_value is None or tgt.upper_value is None:
+    # Unit compatibility & dimensional conversion (e.g., 1 minute == 60 seconds, 1000ms == 1s)
+    if src.unit and tgt.unit:
+        src_dim, src_val = _to_base_quantity(src.value, src.unit)
+        tgt_dim, tgt_val = _to_base_quantity(tgt.value, tgt.unit)
+        if src_dim != tgt_dim:
             return False
-        if not math.isclose(src.upper_value, tgt.upper_value, rel_tol=1e-9, abs_tol=1e-9):
+        if not math.isclose(src_val, tgt_val, rel_tol=1e-9, abs_tol=1e-9):
             return False
-
-    # Unit compatibility: if both specify units, they must match
-    if src.unit and tgt.unit and src.unit != tgt.unit:
-        return False
+        if src.upper_value is not None or tgt.upper_value is not None:
+            if src.upper_value is None or tgt.upper_value is None:
+                return False
+            _, src_hi = _to_base_quantity(src.upper_value, src.unit)
+            _, tgt_hi = _to_base_quantity(tgt.upper_value, tgt.unit)
+            if not math.isclose(src_hi, tgt_hi, rel_tol=1e-9, abs_tol=1e-9):
+                return False
+    else:
+        if not math.isclose(src.value, tgt.value, rel_tol=1e-9, abs_tol=1e-9):
+            return False
+        if src.upper_value is not None or tgt.upper_value is not None:
+            if src.upper_value is None or tgt.upper_value is None:
+                return False
+            if not math.isclose(src.upper_value, tgt.upper_value, rel_tol=1e-9, abs_tol=1e-9):
+                return False
 
     # Direction compatibility:
     # - Exact match is always compatible
@@ -111,7 +162,7 @@ def _check_boundary_preserved(
 def _check_clause_preserved(
     item: ConstraintItem,
     same_category_items: list[ConstraintItem],
-    all_compressed_kw: list[tuple[str, ...]],
+    all_compressed_segments: list[tuple[str, tuple[str, ...]]],
     threshold: float,
 ) -> tuple[bool, float, str]:
     best_same_cat = 0.0
@@ -127,15 +178,34 @@ def _check_clause_preserved(
     if item.keywords and best_same_cat >= threshold:
         return True, best_same_cat, ""
 
-    # Check if topic keywords survive in compressed text without the constraint qualifier
+    # Check if topic keywords survive in compressed text without the explicit qualifier
     best_any = 0.0
+    best_seg_text = ""
     if item.keywords:
-        for seg_kw in all_compressed_kw:
+        for seg_text, seg_kw in all_compressed_segments:
             score = _keyword_overlap(item.keywords, seg_kw)
             if score > best_any:
                 best_any = score
+                best_seg_text = seg_text
 
     if best_any >= threshold:
+        # Implicit negation paraphrase (e.g., "Do not expose API keys" -> "Keep API keys private")
+        if item.category == Category.NEGATION and _IMPLICIT_NEGATION_RE.search(best_seg_text):
+            return True, best_any, ""
+
+        # Obligation weakened by hedging words vs style-only shortening (e.g., Japanese 〜すること -> 〜する)
+        if item.category == Category.OBLIGATION:
+            if _WEAKENING_RE.search(best_seg_text):
+                return (
+                    False,
+                    best_same_cat,
+                    "Obligation appears weakened by hedging language in compressed text.",
+                )
+            if (
+                item.trigger == "こと" or item.trigger.endswith("ください")
+            ) and best_any >= max(threshold, 0.6):
+                return True, best_any, ""
+
         return (
             False,
             best_same_cat,
@@ -180,7 +250,7 @@ def compare_documents(
     comp_segments = split_segments(
         compressed_text, include_code_blocks=include_code_blocks
     )
-    all_comp_kw = [extract_keywords(seg.text) for seg in comp_segments]
+    all_comp_segments = [(seg.text, extract_keywords(seg.text)) for seg in comp_segments]
 
     findings: list[DropFinding] = []
     for item in orig_items:
@@ -190,7 +260,7 @@ def compare_documents(
             )
         else:
             preserved, overlap, reason = _check_clause_preserved(
-                item, comp_by_category[item.category], all_comp_kw, threshold
+                item, comp_by_category[item.category], all_comp_segments, threshold
             )
 
         if not preserved:

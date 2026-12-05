@@ -163,6 +163,13 @@ constraint-lint examples/original_prompt_ja.md examples/compressed_prompt_ja.md
 python -m unittest discover -s tests -v
 ```
 
+## Roadmap
+
+Planned directions while keeping the core CLI offline and zero-dependency:
+
+- Further precision improvements for rule-based matching (compound clauses, cross-sentence alignment, and additional EN/JA constraint idioms).
+- Optional, opt-in lightweight semantic verification (e.g. a small distilled offline NLI model as an optional extra) for paraphrased constraints that pure lexical rules cannot catch, without changing the zero-dependency default install.
+
 ## Contributing
 
 Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md).

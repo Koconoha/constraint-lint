@@ -94,6 +94,55 @@ class TestExtractor(unittest.TestCase):
         self.assertIn("顧客情報", kw)
         self.assertNotIn("not", kw)
 
+    def test_skips_markdown_headings(self) -> None:
+        doc = """
+        ## Always-On Alerts
+        ### Never-Fail Pipeline
+        Keep replies under 500 characters.
+        """
+        items = extract_constraints(doc)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].category, Category.BOUNDARY)
+
+    def test_extracts_hyphen_and_to_ranges(self) -> None:
+        doc = "Return 2-5 items and keep 10 to 20 words."
+        items = extract_constraints(doc, categories={Category.BOUNDARY})
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0].boundary.direction, "range")
+        self.assertEqual(items[0].boundary.value, 2.0)
+        self.assertEqual(items[0].boundary.upper_value, 5.0)
+        self.assertEqual(items[1].boundary.direction, "range")
+        self.assertEqual(items[1].boundary.value, 10.0)
+        self.assertEqual(items[1].boundary.upper_value, 20.0)
+
+    def test_ignores_bare_unit_numbers_without_bounds(self) -> None:
+        doc = "The outage happened 3 days ago and lasted 2 hours."
+        items = extract_constraints(doc, categories={Category.BOUNDARY})
+        self.assertEqual(items, [])
+
+    def test_skips_english_narrative_prose(self) -> None:
+        doc = """
+        My grandmother never measured anything when baking.
+        My manager always schedules meetings at 4:55 on Fridays.
+        I can't confirm how many episodes exist, and it doesn't fit here.
+        """
+        items = extract_constraints(doc)
+        self.assertEqual(items, [])
+
+    def test_extracts_kanji_boundaries_and_colloquial_japanese_rules(self) -> None:
+        doc = """
+        - おすすめは一度に三つまでにして。
+        - レシピに電子レンジを使うのはやめてね。
+        - 直すときは、どこを変えたか一言添えてください。
+        """
+        items = extract_constraints(doc)
+        cats = {i.category for i in items}
+        self.assertIn(Category.BOUNDARY, cats)
+        self.assertIn(Category.NEGATION, cats)
+        self.assertIn(Category.OBLIGATION, cats)
+        boundaries = [i for i in items if i.category == Category.BOUNDARY]
+        self.assertEqual(boundaries[0].boundary.value, 3.0)
+
 
 if __name__ == "__main__":
     unittest.main()
