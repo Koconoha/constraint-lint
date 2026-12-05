@@ -5,7 +5,9 @@ from __future__ import annotations
 import math
 import re
 from pathlib import Path
+from typing import Sequence
 
+from .config import CustomPattern
 from .extractor import extract_constraints, extract_keywords, split_segments
 from .models import BoundarySignature, Category, ConstraintItem, DropFinding, LintReport
 
@@ -228,9 +230,12 @@ def compare_documents(
     categories: set[Category] | None = None,
     threshold: float = 0.45,
     include_code_blocks: bool = False,
+    ignore_patterns: Sequence[str] = (),
+    custom_patterns: Sequence[CustomPattern] = (),
 ) -> LintReport:
     """Compare original and compressed texts and return potential constraint drops."""
     active = categories if categories is not None else set(Category)
+    compiled_ignores = [re.compile(p, re.IGNORECASE) for p in ignore_patterns]
 
     orig_items = extract_constraints(
         original_text,
@@ -247,13 +252,25 @@ def compare_documents(
     for cand in comp_items:
         comp_by_category[cand.category].append(cand)
 
+    orig_segments = split_segments(
+        original_text, include_code_blocks=include_code_blocks
+    )
     comp_segments = split_segments(
         compressed_text, include_code_blocks=include_code_blocks
     )
     all_comp_segments = [(seg.text, extract_keywords(seg.text)) for seg in comp_segments]
 
+    def _is_ignored(sentence: str, snippet: str) -> bool:
+        return any(
+            pat.search(sentence) or pat.search(snippet) for pat in compiled_ignores
+        )
+
+    checked_count = 0
     findings: list[DropFinding] = []
     for item in orig_items:
+        if _is_ignored(item.sentence, item.snippet):
+            continue
+        checked_count += 1
         if item.category == Category.BOUNDARY:
             preserved, overlap, reason = _check_boundary_preserved(
                 item, comp_by_category[Category.BOUNDARY], threshold
@@ -268,10 +285,42 @@ def compare_documents(
                 DropFinding(item=item, reason=reason, best_overlap=overlap)
             )
 
+    if custom_patterns and Category.CUSTOM in active:
+        comp_joined = "\n".join(seg.text for seg in comp_segments)
+        for custom in custom_patterns:
+            compiled = custom.compile()
+            for seg in orig_segments:
+                match = compiled.search(seg.text)
+                if not match:
+                    continue
+                snippet = match.group(0).strip()
+                if _is_ignored(seg.text, snippet):
+                    continue
+                checked_count += 1
+                if not compiled.search(comp_joined):
+                    custom_item = ConstraintItem(
+                        category=Category.CUSTOM,
+                        line=seg.line,
+                        snippet=f"[{custom.name}] {snippet}",
+                        trigger=custom.name,
+                        sentence=seg.text,
+                        keywords=extract_keywords(seg.text),
+                    )
+                    findings.append(
+                        DropFinding(
+                            item=custom_item,
+                            reason=(
+                                f"Custom pattern '{custom.name}' matched in original "
+                                "but was not found in compressed text."
+                            ),
+                            best_overlap=0.0,
+                        )
+                    )
+
     return LintReport(
         original_name=original_name,
         compressed_name=compressed_name,
-        total_extracted=len(orig_items),
+        total_extracted=checked_count,
         findings=tuple(findings),
     )
 
@@ -283,6 +332,8 @@ def compare_files(
     categories: set[Category] | None = None,
     threshold: float = 0.45,
     include_code_blocks: bool = False,
+    ignore_patterns: Sequence[str] = (),
+    custom_patterns: Sequence[CustomPattern] = (),
     encoding: str = "utf-8",
 ) -> LintReport:
     """Read two UTF-8 files from disk and compare their constraints."""
@@ -296,4 +347,6 @@ def compare_files(
         categories=categories,
         threshold=threshold,
         include_code_blocks=include_code_blocks,
+        ignore_patterns=ignore_patterns,
+        custom_patterns=custom_patterns,
     )

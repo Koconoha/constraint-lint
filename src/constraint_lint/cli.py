@@ -8,14 +8,16 @@ from pathlib import Path
 from typing import Sequence
 
 from . import __version__
-from .differ import compare_files
-from .formatters import format_report
-from .models import Category
+from .config import LintConfig, load_config
+from .differ import compare_documents, compare_files
+from .formatters import format_reports
+from .git_diff import GitError, expand_target_paths, find_repo_root, read_file_at_ref
+from .models import Category, LintReport
 
 
-def _parse_categories(raw: str | None) -> set[Category]:
+def _parse_categories(raw: str | None) -> set[Category] | None:
     if not raw:
-        return set(Category)
+        return None
     parsed: set[Category] = set()
     valid = {cat.value: cat for cat in Category}
     for token in raw.split(","):
@@ -42,14 +44,32 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "original",
-        type=Path,
-        help="Path to the original prompt or specification file.",
+        "paths",
+        nargs="+",
+        help=(
+            "Either two file paths (<original> <compressed>), or one or more file "
+            "paths/globs when --base <git-ref> is provided."
+        ),
     )
     parser.add_argument(
-        "compressed",
+        "--base",
+        default=None,
+        metavar="GIT_REF",
+        help=(
+            "Compare working-tree file(s) against their version at GIT_REF "
+            "(e.g. origin/main or HEAD~1)."
+        ),
+    )
+    parser.add_argument(
+        "--config",
         type=Path,
-        help="Path to the compressed or edited prompt/specification file.",
+        default=None,
+        help="Path to a .constraint-lint.toml or pyproject.toml configuration file.",
+    )
+    parser.add_argument(
+        "--no-config",
+        action="store_true",
+        help="Disable automatic discovery of .constraint-lint.toml / pyproject.toml.",
     )
     parser.add_argument(
         "--format",
@@ -63,18 +83,19 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Comma-separated categories to check: "
-            "negation,boundary,exception,obligation (default: all)."
+            "negation,boundary,exception,obligation,custom (default: all)."
         ),
     )
     parser.add_argument(
         "--threshold",
         type=float,
-        default=0.45,
+        default=None,
         help="Minimum topic keyword overlap ratio in [0.0, 1.0] (default: 0.45).",
     )
     parser.add_argument(
         "--include-code-blocks",
         action="store_true",
+        default=None,
         help="Also scan inside fenced Markdown code blocks.",
     )
     parser.add_argument(
@@ -96,31 +117,102 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_config(args: argparse.Namespace) -> LintConfig:
+    if args.no_config:
+        return LintConfig()
+    if args.config is not None:
+        if not args.config.is_file():
+            raise FileNotFoundError(f"Config file not found: {args.config}")
+        return load_config(args.config)
+    return load_config()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if not 0.0 <= args.threshold <= 1.0:
+    try:
+        cfg = _resolve_config(args)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+    threshold = cfg.threshold if args.threshold is None else args.threshold
+    if not 0.0 <= threshold <= 1.0:
         parser.error("--threshold must be between 0.0 and 1.0")
 
     try:
-        categories = _parse_categories(args.categories)
+        cli_categories = _parse_categories(args.categories)
     except argparse.ArgumentTypeError as exc:
         parser.error(str(exc))
 
-    for label, path in (("original", args.original), ("compressed", args.compressed)):
-        if not path.is_file():
-            print(f"Error: {label} file not found: {path}", file=sys.stderr)
-            return 2
-
-    report = compare_files(
-        args.original,
-        args.compressed,
-        categories=categories,
-        threshold=args.threshold,
-        include_code_blocks=args.include_code_blocks,
+    categories = cli_categories if cli_categories is not None else cfg.categories
+    include_code_blocks = (
+        cfg.include_code_blocks
+        if args.include_code_blocks is None
+        else args.include_code_blocks
     )
-    rendered = format_report(report, fmt=args.output_format)
+
+    reports: list[LintReport] = []
+
+    if args.base is not None:
+        target_files = expand_target_paths(args.paths)
+        if not target_files:
+            print("Error: no matching files found for --base comparison.", file=sys.stderr)
+            return 2
+        try:
+            repo_root = find_repo_root(target_files[0])
+            for target in target_files:
+                base_text = read_file_at_ref(repo_root, args.base, target)
+                if base_text is None:
+                    print(
+                        f"Note: skipping '{target}' (not present at {args.base}).",
+                        file=sys.stderr,
+                    )
+                    continue
+                current_text = target.read_text(encoding="utf-8")
+                rel_name = target.resolve().relative_to(repo_root).as_posix()
+                reports.append(
+                    compare_documents(
+                        base_text,
+                        current_text,
+                        original_name=f"{args.base}:{rel_name}",
+                        compressed_name=rel_name,
+                        categories=categories,
+                        threshold=threshold,
+                        include_code_blocks=include_code_blocks,
+                        ignore_patterns=cfg.ignore_patterns,
+                        custom_patterns=cfg.custom_patterns,
+                    )
+                )
+        except GitError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+    else:
+        if len(args.paths) != 2:
+            parser.error(
+                "Expected exactly two file paths (<original> <compressed>), "
+                "or pass --base <git-ref> for Git-based comparison."
+            )
+        orig_path = Path(args.paths[0])
+        comp_path = Path(args.paths[1])
+        for label, path in (("original", orig_path), ("compressed", comp_path)):
+            if not path.is_file():
+                print(f"Error: {label} file not found: {path}", file=sys.stderr)
+                return 2
+        reports.append(
+            compare_files(
+                orig_path,
+                comp_path,
+                categories=categories,
+                threshold=threshold,
+                include_code_blocks=include_code_blocks,
+                ignore_patterns=cfg.ignore_patterns,
+                custom_patterns=cfg.custom_patterns,
+            )
+        )
+
+    rendered = format_reports(reports, fmt=args.output_format)
 
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -128,7 +220,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         print(rendered)
 
-    if args.fail_on_warn and report.dropped_count > 0:
+    total_dropped = sum(r.dropped_count for r in reports)
+    if args.fail_on_warn and total_dropped > 0:
         return 1
     return 0
 

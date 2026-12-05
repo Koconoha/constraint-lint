@@ -14,6 +14,7 @@ class Category(str, Enum):
     BOUNDARY = "boundary"
     EXCEPTION = "exception"
     OBLIGATION = "obligation"
+    CUSTOM = "custom"
 
     @property
     def label(self) -> str:
@@ -22,6 +23,7 @@ class Category(str, Enum):
             Category.BOUNDARY: "Boundary",
             Category.EXCEPTION: "Exception",
             Category.OBLIGATION: "Obligation",
+            Category.CUSTOM: "Custom",
         }[self]
 
 
