@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Sequence
 
 from .models import LintReport
 
@@ -107,3 +108,86 @@ def format_report(report: LintReport, fmt: str = "text") -> str:
         supported = ", ".join(sorted(formatters))
         raise ValueError(f"Unsupported format '{fmt}'. Choose from: {supported}")
     return formatters[fmt](report)
+
+
+def format_reports(reports: Sequence[LintReport], fmt: str = "text") -> str:
+    """Render one or multiple LintReports into the requested output format."""
+    if len(reports) == 1:
+        return format_report(reports[0], fmt=fmt)
+
+    total_extracted = sum(r.total_extracted for r in reports)
+    total_dropped = sum(r.dropped_count for r in reports)
+
+    if fmt == "json":
+        payload = {
+            "files_checked": len(reports),
+            "total_extracted": total_extracted,
+            "dropped_count": total_dropped,
+            "files": [r.to_dict() for r in reports],
+        }
+        return json.dumps(payload, ensure_ascii=False, indent=2)
+
+    if fmt == "markdown":
+        lines = [
+            "## constraint-lint Report",
+            "",
+            f"- **Files checked**: {len(reports)}",
+            f"- **Constraints checked**: {total_extracted}",
+            f"- **Total potential drops**: {total_dropped}",
+            "",
+        ]
+        if not reports:
+            lines.append("No files compared.")
+            return "\n".join(lines)
+        for rep in reports:
+            lines.append(f"### `{rep.compressed_name}` (vs `{rep.original_name}`)")
+            lines.append("")
+            if rep.dropped_count == 0:
+                lines.append("No potential constraint drops detected.")
+                lines.append("")
+                continue
+            lines.extend(
+                [
+                    "| Line | Category | Snippet | Notes |",
+                    "| ---: | --- | --- | --- |",
+                ]
+            )
+            for finding in rep.findings:
+                item = finding.item
+                lines.append(
+                    f"| L{item.line} | {item.category.label} | "
+                    f"`{_escape_md_cell(item.snippet)}` | "
+                    f"{_escape_md_cell(finding.reason)} |"
+                )
+            lines.append("")
+        return "\n".join(lines).rstrip()
+
+    if fmt == "github":
+        lines = []
+        for rep in reports:
+            for finding in rep.findings:
+                item = finding.item
+                message = (
+                    f'Missing {item.category.label}: "{item.snippet}" — {finding.reason}'
+                ).replace("\n", " ")
+                lines.append(
+                    f"::warning file={rep.compressed_name},line={item.line}::{message}"
+                )
+        lines.append(
+            f"Summary: {total_dropped} potential constraint drops detected across "
+            f"{len(reports)} files ({total_extracted} constraints checked)."
+        )
+        return "\n".join(lines)
+
+    if fmt == "text":
+        blocks = []
+        for rep in reports:
+            blocks.append(f"=== {rep.compressed_name} (vs {rep.original_name}) ===")
+            blocks.append(format_text(rep))
+        blocks.append(
+            f"Total: {total_dropped} potential constraint drops across "
+            f"{len(reports)} files ({total_extracted} constraints checked)."
+        )
+        return "\n\n".join(blocks)
+
+    raise ValueError(f"Unsupported format '{fmt}'. Choose from: github, json, markdown, text")

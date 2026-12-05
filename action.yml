@@ -8,23 +8,37 @@ branding:
 
 inputs:
   original:
-    description: "Path to the original prompt or specification file."
-    required: true
+    description: "Path to the original prompt or specification file (two-file mode)."
+    required: false
+    default: ""
   compressed:
-    description: "Path to the compressed or edited prompt/specification file."
-    required: true
+    description: "Path to the compressed or edited prompt/specification file (two-file mode)."
+    required: false
+    default: ""
+  base_ref:
+    description: "Git ref to compare against (e.g. origin/main or HEAD~1) in Git diff mode."
+    required: false
+    default: ""
+  files:
+    description: "Space-separated file paths or glob patterns to check in Git diff mode."
+    required: false
+    default: ""
+  config:
+    description: "Optional path to a .constraint-lint.toml configuration file."
+    required: false
+    default: ""
   format:
     description: "Output format: text, markdown, json, or github."
     required: false
     default: "markdown"
   categories:
-    description: "Comma-separated categories to check (negation,boundary,exception,obligation)."
+    description: "Comma-separated categories to check (negation,boundary,exception,obligation,custom)."
     required: false
     default: ""
   threshold:
     description: "Minimum topic keyword overlap ratio (0.0 to 1.0)."
     required: false
-    default: "0.45"
+    default: ""
   write_summary:
     description: "Append Markdown report to GITHUB_STEP_SUMMARY."
     required: false
@@ -57,6 +71,9 @@ runs:
         PYTHONPATH: ${{ github.action_path }}/src
         INPUT_ORIGINAL: ${{ inputs.original }}
         INPUT_COMPRESSED: ${{ inputs.compressed }}
+        INPUT_BASE_REF: ${{ inputs.base_ref }}
+        INPUT_FILES: ${{ inputs.files }}
+        INPUT_CONFIG: ${{ inputs.config }}
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_CATEGORIES: ${{ inputs.categories }}
         INPUT_THRESHOLD: ${{ inputs.threshold }}
@@ -67,7 +84,29 @@ runs:
         REPORT_FILE="${RUNNER_TEMP}/constraint-lint-report.txt"
         JSON_FILE="${RUNNER_TEMP}/constraint-lint-report.json"
 
-        ARGS=("$INPUT_ORIGINAL" "$INPUT_COMPRESSED" "--threshold" "$INPUT_THRESHOLD")
+        ARGS=()
+        if [ -n "$INPUT_BASE_REF" ]; then
+          if [ -z "$INPUT_FILES" ]; then
+            echo "Error: 'files' input is required when 'base_ref' is set." >&2
+            exit 2
+          fi
+          ARGS+=("--base" "$INPUT_BASE_REF")
+          read -r -a FILE_PATTERNS <<< "$INPUT_FILES"
+          ARGS+=("${FILE_PATTERNS[@]}")
+        else
+          if [ -z "$INPUT_ORIGINAL" ] || [ -z "$INPUT_COMPRESSED" ]; then
+            echo "Error: provide either ('original' and 'compressed') or ('base_ref' and 'files')." >&2
+            exit 2
+          fi
+          ARGS+=("$INPUT_ORIGINAL" "$INPUT_COMPRESSED")
+        fi
+
+        if [ -n "$INPUT_CONFIG" ]; then
+          ARGS+=("--config" "$INPUT_CONFIG")
+        fi
+        if [ -n "$INPUT_THRESHOLD" ]; then
+          ARGS+=("--threshold" "$INPUT_THRESHOLD")
+        fi
         if [ -n "$INPUT_CATEGORIES" ]; then
           ARGS+=("--categories" "$INPUT_CATEGORIES")
         fi

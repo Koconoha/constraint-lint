@@ -53,20 +53,19 @@ PYTHONPATH=src python -m constraint_lint examples/original_prompt.md examples/co
 ## Quick Start (CLI)
 
 ```bash
-# Default terminal text output
+# 1. Compare two files directly
 constraint-lint examples/original_prompt.md examples/compressed_prompt.md
 
-# Markdown table (ideal for GitHub PR comments & Step Summaries)
-constraint-lint original.md compressed.md --format markdown
+# 2. Compare edited prompt(s) directly against a Git base ref (ideal for PRs)
+constraint-lint --base origin/main prompts/system.md
+constraint-lint --base HEAD~1 "prompts/*.md" --format markdown
 
-# Structured JSON output
+# 3. Structured JSON or GitHub Actions annotations
 constraint-lint original.md compressed.md --format json --output report.json
-
-# Check only boundaries and negations
-constraint-lint original.md compressed.md --categories negation,boundary
-
-# GitHub Actions warning annotations
 constraint-lint original.md compressed.md --format github
+
+# 4. Check only specific categories
+constraint-lint original.md compressed.md --categories negation,boundary
 ```
 
 ### Example Output
@@ -88,9 +87,34 @@ constraint-lint original.md compressed.md --format github
 Summary: 6 potential constraint drops detected (10 constraints checked).
 ```
 
+## Configuration (`.constraint-lint.toml`)
+
+`constraint-lint` automatically discovers `.constraint-lint.toml` (or `[tool.constraint-lint]` in `pyproject.toml`) using Python 3.11's built-in `tomllib` — still zero external dependencies:
+
+```toml
+categories = ["negation", "boundary", "exception", "obligation", "custom"]
+threshold = 0.45
+include_code_blocks = false
+
+# Suppress known benign phrases / false positives (regex)
+ignore_patterns = [
+  "example placeholder",
+  "^Note:",
+]
+
+# Project-specific terms or rules that must not disappear when editing
+[[custom_patterns]]
+name = "compliance"
+pattern = "GDPR|SOC2|PII"
+```
+
+Pass `--config path/to/config.toml` to load a specific file, or `--no-config` to ignore local config files.
+
 ## GitHub Action Usage
 
-Add a workflow step to automatically report potential constraint drops in your GitHub Actions job summary:
+### Option A: Git Diff Mode (recommended for PRs)
+
+Check modified prompt files directly against your PR base branch — no need to keep separate `original` and `compressed` files:
 
 ```yaml
 name: Prompt Constraint Lint
@@ -105,10 +129,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
+      - name: Check edited prompts against base branch
+        id: lint
+        uses: Koconoha/constraint-lint@v0.2.0
+        with:
+          base_ref: origin/${{ github.base_ref }}
+          files: "prompts/*.md"
+          format: markdown
+          write_summary: "true"
+          fail_on_warn: "false"
+```
+
+### Option B: Two-File Comparison Mode
+
+```yaml
       - name: Check compressed prompt for dropped constraints
         id: lint
-        uses: Koconoha/constraint-lint@v0.1.0
+        uses: Koconoha/constraint-lint@v0.2.0
         with:
           original: prompts/system_prompt_full.md
           compressed: prompts/system_prompt_compact.md
@@ -149,8 +189,11 @@ constraint-lint examples/original_prompt_ja.md examples/compressed_prompt_ja.md
 
 | Option | Default | Description |
 | --- | --- | --- |
+| `--base GIT_REF` | — | Compare working-tree file(s) / globs against `GIT_REF` (e.g. `origin/main`, `HEAD~1`). |
+| `--config PATH` | auto | Path to `.constraint-lint.toml` or `pyproject.toml`. |
+| `--no-config` | `false` | Disable automatic config file discovery. |
 | `--format` | `text` | Output format: `text`, `markdown`, `json`, or `github`. |
-| `--categories` | all | Comma-separated subset of `negation,boundary,exception,obligation`. |
+| `--categories` | all | Comma-separated subset of `negation,boundary,exception,obligation,custom`. |
 | `--threshold` | `0.45` | Minimum topic keyword overlap ratio (`0.0` to `1.0`). |
 | `--include-code-blocks` | `false` | Scan inside fenced Markdown code blocks as well. |
 | `--output` | stdout | Write report to a file path instead of stdout. |

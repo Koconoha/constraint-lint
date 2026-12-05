@@ -27,11 +27,26 @@ constraint-lint examples/original_prompt.md examples/compressed_prompt.md
 # 日本語サンプルでの実行
 constraint-lint examples/original_prompt_ja.md examples/compressed_prompt_ja.md
 
+# Git ベース比較（PR で編集したファイルを main と直接比較・複数ファイル/glob 対応）
+constraint-lint --base origin/main "prompts/*.md" --format markdown
+
 # GitHub PRコメント・Step Summary向けのMarkdown出力
 constraint-lint examples/original_prompt.md examples/compressed_prompt.md --format markdown
 
 # JSON出力
 constraint-lint examples/original_prompt.md examples/compressed_prompt.md --format json
+```
+
+### 設定ファイル（`.constraint-lint.toml`）
+
+Python 3.11 標準の `tomllib` を利用し、ゼロ依存のまま `.constraint-lint.toml`（または `pyproject.toml` の `[tool.constraint-lint]`）で無視パターンや独自必須ルールを定義できます：
+
+```toml
+ignore_patterns = ["example placeholder", "^Note:"]
+
+[[custom_patterns]]
+name = "compliance"
+pattern = "GDPR|SOC2|PII"
 ```
 
 インストールせずに直接実行することも可能です：
