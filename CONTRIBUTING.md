@@ -7,7 +7,7 @@ Thank you for your interest in contributing to `constraint-lint`!
 `constraint-lint` has zero runtime dependencies and uses Python's standard `unittest` framework.
 
 ```bash
-python -m pip install --no-build-isolation --no-deps -e .
+python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
 
