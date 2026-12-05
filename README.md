@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Koconoha/constraint-lint/actions/workflows/ci.yml/badge.svg)](https://github.com/Koconoha/constraint-lint/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)](pyproject.toml)
 
 **Static linter for detecting potentially dropped constraints when compressing, summarizing, or refactoring prompts and technical specifications.**
@@ -40,7 +40,7 @@ When shortening long system prompts, agent instructions, or Markdown specs to sa
 
 ## Installation
 
-Requires Python 3.10 or newer.
+Requires Python 3.11 or newer.
 
 ```bash
 # Install from a local checkout
