@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.1] - 2026-12-06
+
+### Fixed
+- Extract technical identifiers (flags, env vars, file paths) inside multi-word backticked commands such as `` `pytest --strict-markers` `` or `` `git push --force` `` (#6).
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

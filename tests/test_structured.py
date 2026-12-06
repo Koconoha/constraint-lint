@@ -35,6 +35,22 @@ class TestStructuredLinting(unittest.TestCase):
         self.assertIn("config/secrets.yaml", dropped_triggers)
         self.assertNotIn("OPENAI_API_KEY", dropped_triggers)
 
+    def test_detects_dropped_flags_inside_multiword_backtick_commands(self) -> None:
+        original = """
+        - Always run `pytest --strict-markers` before opening a PR.
+        - Never run `git push --force` against `main`.
+        """
+        compressed = """
+        - Run `pytest` before opening a PR.
+        - Never run `git push --force` on `main`.
+        """
+        report = compare_documents(
+            original, compressed, categories={Category.IDENTIFIER}
+        )
+        dropped_triggers = {f.item.trigger for f in report.findings}
+        self.assertIn("--strict-markers", dropped_triggers)
+        self.assertNotIn("--force", dropped_triggers)
+
     def test_locked_lines_inline_and_preceding_comment(self) -> None:
         original = """
         ## Notes
