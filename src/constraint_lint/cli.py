@@ -83,8 +83,19 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Comma-separated categories to check: "
-            "negation,boundary,exception,obligation,custom (default: all)."
+            "negation,boundary,exception,obligation,identifier,locked,custom (default: all)."
         ),
+    )
+    parser.add_argument(
+        "--bullets-only",
+        action="store_true",
+        default=None,
+        help="Only check Markdown bullet/list items and explicitly locked lines (reduces prose noise).",
+    )
+    parser.add_argument(
+        "--sections",
+        default=None,
+        help="Comma-separated Markdown section heading keywords to check (e.g. 'Rules,Safety').",
     )
     parser.add_argument(
         "--threshold",
@@ -152,6 +163,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.include_code_blocks is None
         else args.include_code_blocks
     )
+    bullets_only = (
+        cfg.bullets_only if args.bullets_only is None else args.bullets_only
+    )
+    sections = (
+        tuple(s.strip() for s in args.sections.split(",") if s.strip())
+        if args.sections is not None
+        else cfg.sections
+    )
 
     reports: list[LintReport] = []
 
@@ -181,6 +200,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         categories=categories,
                         threshold=threshold,
                         include_code_blocks=include_code_blocks,
+                        bullets_only=bullets_only,
+                        sections=sections,
                         ignore_patterns=cfg.ignore_patterns,
                         custom_patterns=cfg.custom_patterns,
                     )
@@ -207,6 +228,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 categories=categories,
                 threshold=threshold,
                 include_code_blocks=include_code_blocks,
+                bullets_only=bullets_only,
+                sections=sections,
                 ignore_patterns=cfg.ignore_patterns,
                 custom_patterns=cfg.custom_patterns,
             )

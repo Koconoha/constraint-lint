@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "constraint-lint"
-version = "0.2.0"
+version = "0.3.0"
 description = "Static linter for detecting dropped constraints when compressing or editing prompts and specifications."
 readme = "README.md"
 license = { file = "LICENSE" }

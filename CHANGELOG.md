@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-06
+
+### Added
+- **Technical identifier protection (`identifier` category)**: Detects dropped backticked flags, environment variables, file paths, and technical tokens (e.g. `` `--dry-run` ``, `` `API_KEY` ``, `` `config/secrets.yaml` ``) with exact boundary-aware matching.
+- **Explicit lock markers (`locked` category)**: Mark critical lines with `<!-- must-keep -->` or `<!-- constraint-lint:lock -->` (inline or on the preceding line) to ensure they are always checked.
+- **Structured scope filters (`--bullets-only`, `--sections`)**: Restrict scanning to Markdown bullet items and/or specific section headings (`Rules`, `Safety`, etc.) via CLI flags, `.constraint-lint.toml`, or GitHub Action inputs (`bullets_only`, `sections`) to keep signal-to-noise high on `AGENTS.md` / `CLAUDE.md` files.
+
+### Changed
+- Clarified scope and explicit **Non-goals** in `README.md` and `README.ja.md` (focused on structured prompts and agent instruction files rather than free-form narrative prose paraphrasing).
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

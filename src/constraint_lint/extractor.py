@@ -8,11 +8,27 @@ from dataclasses import dataclass
 from .models import BoundarySignature, Category, ConstraintItem
 
 # Markdown structural prefixes to strip when analyzing a line
-_MD_HEADING_RE = re.compile(r"^\s*#{1,6}\s+")
+_MD_HEADING_RE = re.compile(r"^\s*(#{1,6})\s+(.*)$")
+_MD_BULLET_RE = re.compile(r"^\s*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)")
 _MD_PREFIX_RE = re.compile(
     r"^\s*(?:>{1,3}\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)"
 )
 _FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
+
+# Explicit lock comment marker: <!-- must-keep --> or <!-- constraint-lint:lock -->
+_LOCK_MARKER_RE = re.compile(
+    r"<!--\s*(?:must-keep|constraint-lint:lock)\s*-->",
+    re.IGNORECASE,
+)
+
+# Inline code identifier spans (commands, flags, env vars, file paths, tool/config keys)
+_INLINE_CODE_RE = re.compile(r"`([^`\n]{2,64})`")
+_IDENTIFIER_LIKE_RE = re.compile(
+    r"^(?:--?[a-zA-Z0-9][a-zA-Z0-9._-]*|[A-Z][A-Z0-9_]{2,}|"
+    r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+|"
+    r"[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]{1,8}|"
+    r"[a-zA-Z][a-zA-Z0-9_:-]{1,32})$"
+)
 
 # Unit aliases normalized to a canonical token for comparison
 _UNIT_ALIASES: dict[str, str] = {
@@ -274,6 +290,9 @@ class SentenceSegment:
 
     line: int
     text: str
+    is_bullet: bool = False
+    is_locked: bool = False
+    section: str = ""
 
 
 def normalize_unit(raw_unit: str | None) -> str:
@@ -328,10 +347,25 @@ def extract_keywords(text: str) -> tuple[str, ...]:
     return tuple(keywords)
 
 
-def split_segments(text: str, *, include_code_blocks: bool = False) -> list[SentenceSegment]:
+def _section_matches(current_section: str, target_sections: tuple[str, ...]) -> bool:
+    if not target_sections:
+        return True
+    low = current_section.lower()
+    return any(t.lower() in low for t in target_sections)
+
+
+def split_segments(
+    text: str,
+    *,
+    include_code_blocks: bool = False,
+    bullets_only: bool = False,
+    sections: tuple[str, ...] = (),
+) -> list[SentenceSegment]:
     """Split a Markdown/text document into sentence segments with 1-based line numbers."""
     segments: list[SentenceSegment] = []
     in_code_block = False
+    current_section = ""
+    pending_lock = False
 
     for line_no, raw_line in enumerate(text.splitlines(), start=1):
         if _FENCE_RE.match(raw_line):
@@ -344,20 +378,49 @@ def split_segments(text: str, *, include_code_blocks: bool = False) -> list[Sent
         if not stripped:
             continue
 
-        # Skip Markdown section headings outside code blocks (titles are rarely standalone constraints)
-        if not in_code_block and _MD_HEADING_RE.match(raw_line):
+        # Track Markdown section headings outside code blocks
+        if not in_code_block:
+            heading_match = _MD_HEADING_RE.match(raw_line)
+            if heading_match:
+                current_section = heading_match.group(2).strip()
+                pending_lock = False
+                continue
+
+        # Check for standalone or inline lock marker
+        has_lock_marker = bool(_LOCK_MARKER_RE.search(stripped))
+        without_marker = _LOCK_MARKER_RE.sub("", stripped).strip()
+        if has_lock_marker and not without_marker:
+            pending_lock = True
             continue
 
-        cleaned = _MD_PREFIX_RE.sub("", stripped).strip()
+        is_locked = has_lock_marker or pending_lock
+        pending_lock = False
+
+        if not _section_matches(current_section, sections):
+            continue
+
+        is_bullet = bool(_MD_BULLET_RE.match(raw_line))
+        if bullets_only and not (is_bullet or is_locked):
+            continue
+
+        cleaned = _MD_PREFIX_RE.sub("", without_marker).strip()
         if not cleaned:
             continue
 
         # Split by sentence boundaries while avoiding decimals like 99.9 or v1.2
         parts = re.split(r"(?<=。)|(?<!\d)(?<!\bv\d)\.(?:\s+|$)|;\s+", cleaned)
         for part in parts:
-            clause = part.strip().strip("`")
+            clause = part.strip()
             if clause:
-                segments.append(SentenceSegment(line=line_no, text=clause))
+                segments.append(
+                    SentenceSegment(
+                        line=line_no,
+                        text=clause,
+                        is_bullet=is_bullet,
+                        is_locked=is_locked,
+                        section=current_section,
+                    )
+                )
 
     return segments
 
@@ -503,18 +566,74 @@ def _extract_by_patterns(
     return []
 
 
+def _extract_identifiers(segment: SentenceSegment) -> list[ConstraintItem]:
+    """Extract backticked technical identifiers (flags, env vars, paths, commands)."""
+    items: list[ConstraintItem] = []
+    seen: set[str] = set()
+    for match in _INLINE_CODE_RE.finditer(segment.text):
+        token = match.group(1).strip()
+        if not token or token in seen:
+            continue
+        if not _IDENTIFIER_LIKE_RE.match(token):
+            continue
+        # Require at least one technical signal (flag, underscore, slash, dot, colon, or ALL_CAPS)
+        if not (
+            token.startswith("-")
+            or "_" in token
+            or "/" in token
+            or "." in token
+            or ":" in token
+            or (token.isupper() and len(token) >= 3)
+        ):
+            continue
+        seen.add(token)
+        items.append(
+            ConstraintItem(
+                category=Category.IDENTIFIER,
+                line=segment.line,
+                snippet=f"`{token}`",
+                trigger=token,
+                sentence=segment.text,
+                keywords=extract_keywords(segment.text),
+            )
+        )
+    return items
+
+
 def extract_constraints(
     text: str,
     *,
     categories: set[Category] | None = None,
     include_code_blocks: bool = False,
+    bullets_only: bool = False,
+    sections: tuple[str, ...] = (),
 ) -> list[ConstraintItem]:
     """Extract constraint items from a document across enabled categories."""
     active = categories if categories is not None else set(Category)
-    segments = split_segments(text, include_code_blocks=include_code_blocks)
+    segments = split_segments(
+        text,
+        include_code_blocks=include_code_blocks,
+        bullets_only=bullets_only,
+        sections=sections,
+    )
     items: list[ConstraintItem] = []
 
     for segment in segments:
+        if segment.is_locked and Category.LOCKED in active:
+            items.append(
+                ConstraintItem(
+                    category=Category.LOCKED,
+                    line=segment.line,
+                    snippet=segment.text[:96],
+                    trigger="must-keep",
+                    sentence=segment.text,
+                    keywords=extract_keywords(segment.text),
+                )
+            )
+
+        if Category.IDENTIFIER in active:
+            items.extend(_extract_identifiers(segment))
+
         if Category.BOUNDARY in active:
             items.extend(_extract_boundaries(segment))
 
