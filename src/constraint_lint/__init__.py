@@ -6,7 +6,7 @@ from .extractor import extract_constraints
 from .formatters import format_report, format_reports
 from .models import Category, ConstraintItem, DropFinding, LintReport
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 __all__ = [
     "__version__",

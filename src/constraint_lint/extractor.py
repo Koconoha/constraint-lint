@@ -566,37 +566,51 @@ def _extract_by_patterns(
     return []
 
 
+def _is_technical_identifier(token: str) -> bool:
+    if not token or not _IDENTIFIER_LIKE_RE.match(token):
+        return False
+    return (
+        token.startswith("-")
+        or "_" in token
+        or "/" in token
+        or "." in token
+        or ":" in token
+        or (token.isupper() and len(token) >= 3)
+    )
+
+
 def _extract_identifiers(segment: SentenceSegment) -> list[ConstraintItem]:
-    """Extract backticked technical identifiers (flags, env vars, paths, commands)."""
+    """Extract backticked technical identifiers (flags, env vars, paths, commands).
+
+    When a backticked command contains spaces (e.g. ``pytest --strict-markers``),
+    inspect each sub-token so dropped flags, paths, and env vars are still caught.
+    """
     items: list[ConstraintItem] = []
     seen: set[str] = set()
     for match in _INLINE_CODE_RE.finditer(segment.text):
-        token = match.group(1).strip()
-        if not token or token in seen:
+        raw_span = match.group(1).strip()
+        if not raw_span:
             continue
-        if not _IDENTIFIER_LIKE_RE.match(token):
-            continue
-        # Require at least one technical signal (flag, underscore, slash, dot, colon, or ALL_CAPS)
-        if not (
-            token.startswith("-")
-            or "_" in token
-            or "/" in token
-            or "." in token
-            or ":" in token
-            or (token.isupper() and len(token) >= 3)
-        ):
-            continue
-        seen.add(token)
-        items.append(
-            ConstraintItem(
-                category=Category.IDENTIFIER,
-                line=segment.line,
-                snippet=f"`{token}`",
-                trigger=token,
-                sentence=segment.text,
-                keywords=extract_keywords(segment.text),
+        candidates = raw_span.split() if any(ch.isspace() for ch in raw_span) else [raw_span]
+        for raw_tok in candidates:
+            token = raw_tok.strip("\"'`,;()[]{}")
+            if "=" in token and not token.startswith("-"):
+                token = token.split("=", 1)[0]
+            if not token or token in seen:
+                continue
+            if not _is_technical_identifier(token):
+                continue
+            seen.add(token)
+            items.append(
+                ConstraintItem(
+                    category=Category.IDENTIFIER,
+                    line=segment.line,
+                    snippet=f"`{token}`",
+                    trigger=token,
+                    sentence=segment.text,
+                    keywords=extract_keywords(segment.text),
+                )
             )
-        )
     return items
 
 
