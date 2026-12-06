@@ -221,6 +221,45 @@ def _check_clause_preserved(
     )
 
 
+def _check_identifier_preserved(
+    item: ConstraintItem,
+    compressed_joined: str,
+) -> tuple[bool, float, str]:
+    token = item.trigger
+    # Exact token match with identifier-safe boundaries
+    pattern = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(token)}(?![A-Za-z0-9_])")
+    if pattern.search(compressed_joined):
+        return True, 1.0, ""
+    return (
+        False,
+        0.0,
+        f"Technical identifier `{token}` was not found in compressed text.",
+    )
+
+
+def _check_locked_preserved(
+    item: ConstraintItem,
+    all_compressed_segments: list[tuple[str, tuple[str, ...]]],
+    threshold: float,
+) -> tuple[bool, float, str]:
+    required_overlap = max(threshold, 0.5)
+    best = 0.0
+    for seg_text, seg_kw in all_compressed_segments:
+        if item.sentence.lower() == seg_text.lower():
+            return True, 1.0, ""
+        if item.keywords:
+            score = _keyword_overlap(item.keywords, seg_kw)
+            if score > best:
+                best = score
+    if item.keywords and best >= required_overlap:
+        return True, best, ""
+    return (
+        False,
+        best,
+        "Explicitly locked line (must-keep) appears missing or heavily altered in compressed text.",
+    )
+
+
 def compare_documents(
     original_text: str,
     compressed_text: str,
@@ -230,6 +269,8 @@ def compare_documents(
     categories: set[Category] | None = None,
     threshold: float = 0.45,
     include_code_blocks: bool = False,
+    bullets_only: bool = False,
+    sections: tuple[str, ...] = (),
     ignore_patterns: Sequence[str] = (),
     custom_patterns: Sequence[CustomPattern] = (),
 ) -> LintReport:
@@ -241,7 +282,10 @@ def compare_documents(
         original_text,
         categories=active,
         include_code_blocks=include_code_blocks,
+        bullets_only=bullets_only,
+        sections=sections,
     )
+    # Scan full compressed text so moved bullets/sections still count as preserved
     comp_items = extract_constraints(
         compressed_text,
         categories=active,
@@ -253,12 +297,16 @@ def compare_documents(
         comp_by_category[cand.category].append(cand)
 
     orig_segments = split_segments(
-        original_text, include_code_blocks=include_code_blocks
+        original_text,
+        include_code_blocks=include_code_blocks,
+        bullets_only=bullets_only,
+        sections=sections,
     )
     comp_segments = split_segments(
         compressed_text, include_code_blocks=include_code_blocks
     )
     all_comp_segments = [(seg.text, extract_keywords(seg.text)) for seg in comp_segments]
+    comp_joined = "\n".join(seg.text for seg in comp_segments)
 
     def _is_ignored(sentence: str, snippet: str) -> bool:
         return any(
@@ -271,7 +319,13 @@ def compare_documents(
         if _is_ignored(item.sentence, item.snippet):
             continue
         checked_count += 1
-        if item.category == Category.BOUNDARY:
+        if item.category == Category.IDENTIFIER:
+            preserved, overlap, reason = _check_identifier_preserved(item, comp_joined)
+        elif item.category == Category.LOCKED:
+            preserved, overlap, reason = _check_locked_preserved(
+                item, all_comp_segments, threshold
+            )
+        elif item.category == Category.BOUNDARY:
             preserved, overlap, reason = _check_boundary_preserved(
                 item, comp_by_category[Category.BOUNDARY], threshold
             )
@@ -286,7 +340,6 @@ def compare_documents(
             )
 
     if custom_patterns and Category.CUSTOM in active:
-        comp_joined = "\n".join(seg.text for seg in comp_segments)
         for custom in custom_patterns:
             compiled = custom.compile()
             for seg in orig_segments:
@@ -332,6 +385,8 @@ def compare_files(
     categories: set[Category] | None = None,
     threshold: float = 0.45,
     include_code_blocks: bool = False,
+    bullets_only: bool = False,
+    sections: tuple[str, ...] = (),
     ignore_patterns: Sequence[str] = (),
     custom_patterns: Sequence[CustomPattern] = (),
     encoding: str = "utf-8",
@@ -347,6 +402,8 @@ def compare_files(
         categories=categories,
         threshold=threshold,
         include_code_blocks=include_code_blocks,
+        bullets_only=bullets_only,
+        sections=sections,
         ignore_patterns=ignore_patterns,
         custom_patterns=custom_patterns,
     )

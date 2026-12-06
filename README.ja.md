@@ -4,16 +4,19 @@
 
 [English README](README.md)
 
-## 特徴
+## 特徴と適用範囲
 
+- **構造化プロンプト特化（`AGENTS.md` / `CLAUDE.md` / 仕様書向け）**: 箇条書き限定（`--bullets-only`）・セクション限定（`--sections "Rules,Safety"`）・明示ロック（`<!-- must-keep -->`）により散文ノイズを抑え、高い信頼度でチェックできます。
 - **完全オフライン・ゼロ依存**: Python 3.11+ の標準ライブラリのみで動作。LLM API キー不要、高速・決定論的。
-- **4大カテゴリの制約を検出**:
-  1. **否定・禁止 (`negation`)**: `never`, `do not`, `must not`, `禁止`, `しないこと`, `してはならない` など
-  2. **数値・境界値 (`boundary`)**: `>= 2`, `under 500 characters`, `within 30 seconds`, `3回以上`, `500文字以内` など
-  3. **例外・条件 (`exception`)**: `unless`, `except`, `only if`, `ただし`, `を除く`, `場合に限り` など
-  4. **必須・義務 (`obligation`)**: `must`, `always`, `required`, `必須`, `必ず`, `常に` など
-- **人間レビュー支援に特化（レポート専用）**: ファイルの自動改変は行わず、デフォルトでは終了コード `0` で警告レポートのみを出力します（CIで失敗させたい場合のみ `--fail-on-warn` を指定）。
-- **英語・日本語の両対応**: 英語プロンプト・日本語プロンプト・混在ドキュメントのいずれでも利用できます。
+- **検出カテゴリ**:
+  1. **技術識別子 (`identifier`)**: バッククォート内のフラグ・環境変数・パス（`` `--dry-run` ``, `` `API_KEY` ``, `` `src/config.py` `` 等）
+  2. **明示ロック (`locked`)**: `<!-- must-keep -->` または `<!-- constraint-lint:lock -->` を付けた行
+  3. **数値・境界値 (`boundary`)**: `>= 2`, `under 500 characters`, `1 minute` ↔ `60s`, `三つまで`, `500文字以内` など
+  4. **否定・禁止 (`negation`)**: `never`, `do not`, `must not`, `禁止`, `しないこと`, `やめて` など
+  5. **例外・条件 (`exception`)**: `unless`, `except`, `only if`, `ただし`, `を除く`, `場合に限り` など
+  6. **必須・義務 (`obligation`)**: `must`, `always`, `required`, `必須`, `必ず`, `〜てください` など
+  7. **独自ルール (`custom`)**: `.constraint-lint.toml` の `[[custom_patterns]]` で定義した正規表現
+- **Non-goals（対象外）**: 長文散文の自由な意味言い換え判定は対象外です（純粋な字面比較の限界を超えるため、`--bullets-only` や `--sections` で構造化ルールに絞って使う設計です）。
 
 ## インストールと実行
 

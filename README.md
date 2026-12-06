@@ -20,23 +20,28 @@ When shortening long system prompts, agent instructions, or Markdown specs to sa
 
 `constraint-lint` compares an **original** document against a **compressed / edited** version offline, deterministically, and with **zero third-party dependencies** (Python standard library only). It outputs a human-readable lint report for local development and PR review.
 
-## Scope & Design Philosophy
+## Scope & Non-Goals
 
-`constraint-lint` is intentionally a **read-only static linter**:
+`constraint-lint` is intentionally a **read-only static linter for structured prompts and agent instruction files** (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, system prompts, and Markdown specs):
 
-- **Offline & deterministic**: No LLM API calls, no network access, no external packages.
-- **Report-only by default**: Outputs warnings for human review (exits with status `0` unless `--fail-on-warn` is explicitly passed).
-- **Non-mutating**: Never edits or rewrites your prompt files.
-- **Bilingual**: Supports both **English** and **Japanese** constraint patterns out of the box.
+- **Offline & deterministic**: Zero third-party dependencies (Python 3.11+ standard library only), no LLM API calls, no network access.
+- **High-signal structured checks**: Best used with `--bullets-only`, `--sections`, backticked identifiers (`` `--dry-run` ``, `` `API_KEY` ``, `` `src/config.py` ``), numeric boundaries, and explicit `<!-- must-keep -->` locks.
+- **Report-only by default**: Outputs warnings for human review (exits `0` unless `--fail-on-warn` is passed) and never modifies files.
+- **Bilingual**: Supports both **English** and **Japanese**.
+
+**Non-goals**: `constraint-lint` is **not** a semantic paraphrase checker for free-form prose or long narrative summaries. Pure lexical matching cannot reliably judge free-form paraphrasing in prose; use `--bullets-only` and `--sections` to keep signal-to-noise high.
 
 ## Detected Constraint Categories
 
 | Category | Flag | Examples (EN / JA) |
 | --- | --- | --- |
-| **Negation** | `negation` | `never`, `do not`, `must not`, `forbid`, `avoid` / `禁止`, `しないこと`, `してはならない` |
-| **Boundary** | `boundary` | `>= 2`, `under 500 chars`, `within 30 seconds`, `up to 3 retries` / `3回以上`, `500文字以内`, `30秒未満` |
+| **Identifier** | `identifier` | Backticked flags, env vars, paths, commands: `` `--dry-run` ``, `` `API_KEY` ``, `` `config/secrets.yaml` `` |
+| **Locked** | `locked` | Any line marked with `<!-- must-keep -->` or `<!-- constraint-lint:lock -->` |
+| **Boundary** | `boundary` | `>= 2`, `under 500 chars`, `within 1 minute` ↔ `60s`, `2-5 items` / `三つまで`, `500文字以内` |
+| **Negation** | `negation` | `never`, `do not`, `must not`, `forbid`, `avoid` / `禁止`, `しないこと`, `やめて`, `控えて` |
 | **Exception** | `exception` | `unless`, `except when`, `only if`, `however`, `otherwise` / `ただし`, `を除く`, `場合に限り` |
-| **Obligation** | `obligation` | `must`, `always`, `required`, `mandatory`, `ensure` / `必須`, `必ず`, `常に`, `しなければならない` |
+| **Obligation** | `obligation` | `must`, `always`, `required`, `mandatory`, `ensure` / `必須`, `必ず`, `常に`, `〜てください` |
+| **Custom** | `custom` | Project-specific regex rules defined in `[[custom_patterns]]` in `.constraint-lint.toml` |
 
 ## Installation
 
@@ -92,9 +97,11 @@ Summary: 6 potential constraint drops detected (10 constraints checked).
 `constraint-lint` automatically discovers `.constraint-lint.toml` (or `[tool.constraint-lint]` in `pyproject.toml`) using Python 3.11's built-in `tomllib` — still zero external dependencies:
 
 ```toml
-categories = ["negation", "boundary", "exception", "obligation", "custom"]
+categories = ["identifier", "locked", "boundary", "negation", "exception", "obligation", "custom"]
 threshold = 0.45
 include_code_blocks = false
+bullets_only = true
+sections = ["Rules", "Safety", "Constraints"]
 
 # Suppress known benign phrases / false positives (regex)
 ignore_patterns = [
@@ -134,10 +141,12 @@ jobs:
 
       - name: Check edited prompts against base branch
         id: lint
-        uses: Koconoha/constraint-lint@v0.2.0
+        uses: Koconoha/constraint-lint@v0.3.0
         with:
           base_ref: origin/${{ github.base_ref }}
-          files: "prompts/*.md"
+          files: "AGENTS.md prompts/*.md"
+          bullets_only: "true"
+          sections: "Rules,Safety"
           format: markdown
           write_summary: "true"
           fail_on_warn: "false"
@@ -148,7 +157,7 @@ jobs:
 ```yaml
       - name: Check compressed prompt for dropped constraints
         id: lint
-        uses: Koconoha/constraint-lint@v0.2.0
+        uses: Koconoha/constraint-lint@v0.3.0
         with:
           original: prompts/system_prompt_full.md
           compressed: prompts/system_prompt_compact.md
@@ -190,10 +199,12 @@ constraint-lint examples/original_prompt_ja.md examples/compressed_prompt_ja.md
 | Option | Default | Description |
 | --- | --- | --- |
 | `--base GIT_REF` | — | Compare working-tree file(s) / globs against `GIT_REF` (e.g. `origin/main`, `HEAD~1`). |
+| `--bullets-only` | `false` | Check only Markdown bullet items and explicitly locked (`<!-- must-keep -->`) lines. |
+| `--sections LIST` | all | Comma-separated Markdown heading keywords to scan (e.g. `Rules,Safety`). |
 | `--config PATH` | auto | Path to `.constraint-lint.toml` or `pyproject.toml`. |
 | `--no-config` | `false` | Disable automatic config file discovery. |
 | `--format` | `text` | Output format: `text`, `markdown`, `json`, or `github`. |
-| `--categories` | all | Comma-separated subset of `negation,boundary,exception,obligation,custom`. |
+| `--categories` | all | Comma-separated subset of `negation,boundary,exception,obligation,identifier,locked,custom`. |
 | `--threshold` | `0.45` | Minimum topic keyword overlap ratio (`0.0` to `1.0`). |
 | `--include-code-blocks` | `false` | Scan inside fenced Markdown code blocks as well. |
 | `--output` | stdout | Write report to a file path instead of stdout. |

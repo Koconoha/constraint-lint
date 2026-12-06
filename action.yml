@@ -32,7 +32,15 @@ inputs:
     required: false
     default: "markdown"
   categories:
-    description: "Comma-separated categories to check (negation,boundary,exception,obligation,custom)."
+    description: "Comma-separated categories to check (negation,boundary,exception,obligation,identifier,locked,custom)."
+    required: false
+    default: ""
+  bullets_only:
+    description: "Only check Markdown bullet items and explicitly locked lines."
+    required: false
+    default: "false"
+  sections:
+    description: "Comma-separated Markdown section heading keywords to check (e.g. 'Rules,Safety')."
     required: false
     default: ""
   threshold:
@@ -76,6 +84,8 @@ runs:
         INPUT_CONFIG: ${{ inputs.config }}
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_CATEGORIES: ${{ inputs.categories }}
+        INPUT_BULLETS_ONLY: ${{ inputs.bullets_only }}
+        INPUT_SECTIONS: ${{ inputs.sections }}
         INPUT_THRESHOLD: ${{ inputs.threshold }}
         INPUT_WRITE_SUMMARY: ${{ inputs.write_summary }}
         INPUT_FAIL_ON_WARN: ${{ inputs.fail_on_warn }}
@@ -109,6 +119,12 @@ runs:
         fi
         if [ -n "$INPUT_CATEGORIES" ]; then
           ARGS+=("--categories" "$INPUT_CATEGORIES")
+        fi
+        if [ "$INPUT_BULLETS_ONLY" = "true" ]; then
+          ARGS+=("--bullets-only")
+        fi
+        if [ -n "$INPUT_SECTIONS" ]; then
+          ARGS+=("--sections" "$INPUT_SECTIONS")
         fi
 
         python -m constraint_lint "${ARGS[@]}" --format json --output "$JSON_FILE"

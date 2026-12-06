@@ -29,6 +29,8 @@ class LintConfig:
     categories: set[Category] | None = None
     threshold: float = 0.45
     include_code_blocks: bool = False
+    bullets_only: bool = False
+    sections: tuple[str, ...] = field(default_factory=tuple)
     ignore_patterns: tuple[str, ...] = field(default_factory=tuple)
     custom_patterns: tuple[CustomPattern, ...] = field(default_factory=tuple)
 
@@ -113,6 +115,12 @@ def load_config(path: Path | None = None) -> LintConfig:
         raise ValueError("'threshold' in config must be between 0.0 and 1.0.")
 
     include_code_blocks = bool(section.get("include_code_blocks", False))
+    bullets_only = bool(section.get("bullets_only", False))
+
+    raw_sections = section.get("sections", [])
+    if not isinstance(raw_sections, list) or not all(isinstance(s, str) for s in raw_sections):
+        raise ValueError("'sections' must be a list of heading name strings.")
+    sections = tuple(s.strip() for s in raw_sections if s.strip())
 
     raw_ignores = section.get("ignore_patterns", [])
     if not isinstance(raw_ignores, list) or not all(isinstance(p, str) for p in raw_ignores):
@@ -133,6 +141,8 @@ def load_config(path: Path | None = None) -> LintConfig:
         categories=categories,
         threshold=threshold,
         include_code_blocks=include_code_blocks,
+        bullets_only=bullets_only,
+        sections=sections,
         ignore_patterns=tuple(raw_ignores),
         custom_patterns=custom_patterns,
     )

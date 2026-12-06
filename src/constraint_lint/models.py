@@ -14,6 +14,8 @@ class Category(str, Enum):
     BOUNDARY = "boundary"
     EXCEPTION = "exception"
     OBLIGATION = "obligation"
+    IDENTIFIER = "identifier"
+    LOCKED = "locked"
     CUSTOM = "custom"
 
     @property
@@ -23,6 +25,8 @@ class Category(str, Enum):
             Category.BOUNDARY: "Boundary",
             Category.EXCEPTION: "Exception",
             Category.OBLIGATION: "Obligation",
+            Category.IDENTIFIER: "Identifier",
+            Category.LOCKED: "Locked",
             Category.CUSTOM: "Custom",
         }[self]
 
